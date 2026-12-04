@@ -7,7 +7,7 @@ import { AllOfToOneOfTransform } from "../src/lib/allOfToOneOfInterface.js";
 import { allOfToOneOf } from "../src/lib/allOfToOneOfJsonPath.js";
 import { addDiscriminatorConst } from "../src/lib/addDiscriminatorConst.js";
 import { testSchemas } from "./schemaLoader.js";
-import { createDoc, objectSchema, oneOfRefs, ref } from "./testBuilders.js";
+import { branchesAdmitting, createDoc, objectSchema, oneOfRefs, ref } from "./testBuilders.js";
 
 async function loadYaml(file: string): Promise<any> {
   const raw = await fs.readFile(file, "utf8");
@@ -839,6 +839,88 @@ describe.each(implementations)("allOfToOneOf ($name implementation)", ({ name, t
       expect(constraintsOn(result.components.schemas.Dog, "type")).toEqual([{ enum: ["Dog"] }]);
       for (const value of ["Animal", "Pet", "Bird", "Cat", "Dog"]) {
         expect(constraintCount(result, "type", value)).toBe(1);
+      }
+    });
+  }
+
+  const placements = ["oneOf-branches", "children"] as const;
+
+  // A union whose branch is itself a union discriminating on the same property owns the
+  // values that nested union maps. The shared addDiscriminatorConst strategies used to
+  // ignore that, so running the two steps separately broke the nested hierarchy.
+  it("admits each mapped value through exactly one branch when the steps run separately (oneOf-branches)", () => {
+    const result = transform(nestedDoc(), { addDiscriminatorConst: false });
+    addDiscriminatorConst(result, { placement: "oneOf-branches" });
+
+    for (const value of ["Animal", "Pet", "Bird"]) {
+      expect(branchesAdmitting(result, "AnimalPolymorphic", "type", value), `AnimalPolymorphic: ${value}`).toBe(1);
+    }
+    for (const value of ["Pet", "Cat", "Dog"]) {
+      expect(branchesAdmitting(result, "PetPolymorphic", "type", value), `PetPolymorphic: ${value}`).toBe(1);
+    }
+  });
+
+  it("matches running addDiscriminatorConst after the transform for nested hierarchies", () => {
+    const combined = transform(nestedDoc(), { addDiscriminatorConstToExistingOneOf: true });
+    const separate = transform(nestedDoc(), { addDiscriminatorConst: false });
+    addDiscriminatorConst(separate);
+
+    expect(combined).toEqual(separate);
+  });
+
+  // A oneOf from the input document that references a base which gets its own wrapper
+  // is redirected to that wrapper: its branch must keep admitting the base's subtypes,
+  // and the wrapper itself must not be constrained to the base's value.
+  const containerDoc = () => createDoc({
+    paths: { ...jsonResponsePath("/containers", "Container"), ...jsonResponsePath("/pets", "Pet") },
+    schemas: {
+      Container: {
+        oneOf: [{ $ref: ref("Pet") }, { $ref: ref("Fish") }],
+        discriminator: { propertyName: "type", mapping: { Pet: ref("Pet"), Fish: ref("Fish") } },
+      },
+      Pet: discriminatorSchema("type", { Pet: "Pet", Cat: "Cat", Dog: "Dog" }, {
+        required: ["type"],
+        properties: { type: { type: "string" } },
+      }),
+      Fish: objectSchema({ type: { type: "string" } }),
+      Cat: allOfChild("Pet", { lives: { type: "integer" } }),
+      Dog: allOfChild("Pet", { bark: { type: "number" } }),
+    },
+  });
+
+  for (const placement of placements) {
+    it(`keeps admitting a wrapped base's subtypes through an existing oneOf (${placement})`, () => {
+      const result = transform(containerDoc(), { addDiscriminatorConstToExistingOneOf: true, discriminatorConstPlacement: placement });
+
+      expect(result.components.schemas.PetPolymorphic.allOf).toBeUndefined();
+      for (const value of ["Pet", "Cat", "Dog", "Fish"]) {
+        expect(branchesAdmitting(result, "Container", "type", value), `Container: ${value}`).toBe(1);
+      }
+      for (const value of ["Pet", "Cat", "Dog"]) {
+        expect(branchesAdmitting(result, "PetPolymorphic", "type", value), `PetPolymorphic: ${value}`).toBe(1);
+      }
+    });
+  }
+
+  // Two discriminator values mapped to the same schema used to give that schema two
+  // identical branches (so neither value validated), and children placement constrained
+  // it to only one of its values.
+  for (const placement of placements) {
+    it(`gives a schema mapped by several values one branch admitting all of them (${placement})`, () => {
+      const result = transform(createDoc({
+        paths: jsonResponsePath("/animals", "Animal"),
+        schemas: {
+          Animal: discriminatorSchema("type", { Cat: "Cat", Feline: "Cat", Dog: "Dog" }, {
+            properties: { type: { type: "string" } },
+          }),
+          Cat: allOfChild("Animal", { whiskers: { type: "boolean" } }),
+          Dog: allOfChild("Animal", { bark: { type: "number" } }),
+        },
+      }), { discriminatorConstPlacement: placement });
+
+      expect(result.components.schemas.AnimalPolymorphic.oneOf.map(branchRef)).toEqual([ref("Cat"), ref("Dog")]);
+      for (const value of ["Cat", "Feline", "Dog"]) {
+        expect(branchesAdmitting(result, "AnimalPolymorphic", "type", value), `AnimalPolymorphic: ${value}`).toBe(1);
       }
     });
   }

@@ -1,5 +1,5 @@
 import { refToName } from './oasUtils.js';
-import { createConstConstraint, hasConstOrEnumConstraint, isSchemaReference } from './discriminatorConstraintUtils.js';
+import { createConstConstraint, hasConstOrEnumConstraint, isNestedUnion, isSchemaReference } from './discriminatorConstraintUtils.js';
 import type { DiscriminatorContext } from './addDiscriminatorConst.types.js';
 
 /**
@@ -62,6 +62,9 @@ function getMappedAllOfParentNames(
  *
  * Behaviour:
  * - Resolves the child schema name from the `$ref` path.
+ * - Skips children that are nested unions discriminating on the same property (see
+ *   `isNestedUnion`): their own branches carry the constraints, and a constraint on the union
+ *   itself would reject every other value it admits, wherever it is used.
  * - **Compatibility mode** (`opts.compatibilityMode = true`): skips any child that is itself
  *   referenced as an `allOf` parent by another mapped child (see `getMappedAllOfParentNames`).
  *   This prevents double-constraining intermediate abstract schemas in multi-level inheritance.
@@ -73,7 +76,7 @@ function getMappedAllOfParentNames(
  * @returns `true` if at least one child schema was modified.
  */
 export function addConstraintsToChildren(ctx: DiscriminatorContext): boolean {
-  const { schemas, propertyName, mapping, mappingTargets, construct, discriminatorPropertyType, compatibilityMode, result } = ctx;
+  const { schemas, schema, propertyName, mapping, mappingTargets, construct, discriminatorPropertyType, compatibilityMode, result } = ctx;
   const allOfParentNames = compatibilityMode
     ? getMappedAllOfParentNames(mapping, schemas)
     : undefined;
@@ -91,7 +94,7 @@ export function addConstraintsToChildren(ctx: DiscriminatorContext): boolean {
       continue;
     }
 
-    if (allOfParentNames?.has(childName)) {
+    if (allOfParentNames?.has(childName) || isNestedUnion(schemas, ref, propertyName, schema)) {
       continue;
     }
 

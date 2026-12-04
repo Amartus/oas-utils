@@ -143,3 +143,68 @@ export function oneOfEntryTargetsRef(entry: unknown, ref: string): boolean {
 
   return (entry.allOf as unknown[]).some(item => isSchemaReference(item) && item.$ref === ref);
 }
+
+function schemaForRef(schemas: Record<string, unknown>, ref: string): Record<string, unknown> | undefined {
+  const match = ref.match(/^#\/components\/schemas\/([^#/]+)$/);
+  const schema = match ? schemas[decodeURIComponent(match[1])] : undefined;
+  return isValidObject(schema) ? schema : undefined;
+}
+
+/** The `$ref` a oneOf entry points to: a bare `$ref`, or the `$ref` inside an `allOf` wrapper. */
+function oneOfEntryRef(entry: unknown): string | undefined {
+  if (isSchemaReference(entry)) {
+    return entry.$ref;
+  }
+  if (!isValidObject(entry) || !Array.isArray(entry.allOf)) {
+    return undefined;
+  }
+  return (entry.allOf as unknown[]).find(isSchemaReference)?.$ref;
+}
+
+/**
+ * Whether `ref` points to a `oneOf` union discriminating on `propertyName`, other than `owner`
+ * (the union whose mapping is being processed). Such a nested union owns the discriminator
+ * values it maps: its own branches carry their constraints, so a union that has it as a
+ * branch, or maps a value to it, must not constrain it again.
+ */
+export function isNestedUnion(schemas: Record<string, unknown>, ref: string, propertyName: string, owner?: unknown): boolean {
+  const schema = schemaForRef(schemas, ref);
+  return Boolean(
+    schema &&
+    schema !== owner &&
+    Array.isArray(schema.oneOf) &&
+    isValidObject(schema.discriminator) &&
+    schema.discriminator.propertyName === propertyName
+  );
+}
+
+/**
+ * Whether `ref` is a branch of a nested union (see `isNestedUnion`) reachable from `oneOfEntries`,
+ * directly or through further nested unions. A mapping value whose schema is reachable this way
+ * is already covered by that nested union and needs no branch of its own.
+ */
+export function isReachableThroughNestedUnion(
+  schemas: Record<string, unknown>,
+  oneOfEntries: unknown[],
+  ref: string,
+  propertyName: string,
+  owner?: unknown,
+  visited: Set<string> = new Set()
+): boolean {
+  for (const entry of oneOfEntries) {
+    const entryRef = oneOfEntryRef(entry);
+    if (!entryRef || visited.has(entryRef) || !isNestedUnion(schemas, entryRef, propertyName, owner)) {
+      continue;
+    }
+    visited.add(entryRef);
+
+    const nestedEntries = schemaForRef(schemas, entryRef)!.oneOf as unknown[];
+    if (nestedEntries.some(nested => oneOfEntryTargetsRef(nested, ref))) {
+      return true;
+    }
+    if (isReachableThroughNestedUnion(schemas, nestedEntries, ref, propertyName, owner, visited)) {
+      return true;
+    }
+  }
+  return false;
+}

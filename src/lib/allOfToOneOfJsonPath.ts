@@ -213,7 +213,10 @@ function validateAndGetChildren(
     const inheritsFromParent = descendants.has(childName) || childName === parentName;
 
     if (inheritsFromParent) {
-      validChildren.push(childName);
+      // Several discriminator values may map to the same schema: it is still one branch
+      if (!validChildren.includes(childName)) {
+        validChildren.push(childName);
+      }
     } else {
       warnings.push(
         `Schema "${childName}" in discriminator mapping does not inherit from "${parentName}". ` +
@@ -363,18 +366,20 @@ function addDiscriminatorConstToChildren(
   const updatedMapping: Record<string, string> = { ...discInfo.mapping };
   let mappingChanged = false;
 
-  // Build reverse lookup: childName -> discriminatorValue
-  const childToDiscValue = new Map(
-    Object.entries(discInfo.mapping)
-      .map(([value, ref]) => [refToName(ref), value])
-      .filter((pair): pair is [string, string] => pair[0] !== undefined)
-  );
+  // Build reverse lookup: childName -> discriminator values (several values may map to one schema)
+  const childToDiscValues = new Map<string, string[]>();
+  for (const [value, ref] of Object.entries(discInfo.mapping)) {
+    const childName = refToName(ref);
+    if (childName) {
+      childToDiscValues.set(childName, [...(childToDiscValues.get(childName) ?? []), value]);
+    }
+  }
 
   for (const childName of childNames) {
     const childSchema = schemas[childName];
-    const discriminatorValue = childToDiscValue.get(childName);
+    const discriminatorValues = childToDiscValues.get(childName);
 
-    if (!childSchema || !discriminatorValue) continue;
+    if (!childSchema || !discriminatorValues) continue;
 
     // Special handling for parent self-reference: create wrapper
     if (childName === parentName) {
@@ -382,10 +387,12 @@ function addDiscriminatorConstToChildren(
       schemas[wrapperName] = {
         allOf: [
           { $ref: `#/components/schemas/${parentName}` },
-          createConstConstraint(discInfo.propertyName, discriminatorValue, construct)
+          createConstConstraint(discInfo.propertyName, discriminatorValues, construct)
         ]
       };
-      updatedMapping[discriminatorValue] = `#/components/schemas/${wrapperName}`;
+      for (const value of discriminatorValues) {
+        updatedMapping[value] = `#/components/schemas/${wrapperName}`;
+      }
       mappingChanged = true;
       continue;
     }
@@ -402,8 +409,8 @@ function addDiscriminatorConstToChildren(
     }
 
     // Use shared helper to check for existing constraint
-    if (!hasConstOrEnumConstraint(childSchema, discInfo.propertyName, discriminatorValue)) {
-      childSchema.allOf.push(createConstConstraint(discInfo.propertyName, discriminatorValue, construct));
+    if (!hasConstOrEnumConstraint(childSchema, discInfo.propertyName, discriminatorValues)) {
+      childSchema.allOf.push(createConstConstraint(discInfo.propertyName, discriminatorValues, construct));
     }
   }
 
