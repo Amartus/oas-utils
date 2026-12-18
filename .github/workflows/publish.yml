@@ -13,15 +13,15 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
 
       # Ensure npm supports trusted publishing (docs: 11.5.1+).
-      # Needs Node >= 22: npm@latest (12.x) refuses to install on Node 20.
+      # npm@latest (12.x) needs Node >= 22.
       - name: Update npm
         run: npm i -g npm@latest
 
