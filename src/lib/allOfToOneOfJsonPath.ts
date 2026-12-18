@@ -1,8 +1,8 @@
 import { JSONPath } from 'jsonpath-plus';
 import { AllOfToOneOfOptions } from './allOfToOneOfInterface.js';
 import { refToName, buildInheritanceGraph, getDescendants, getAncestors, getOpenApiVersion } from './oasUtils.js';
-import { addDiscriminatorConst as applyDiscriminatorConst } from './addDiscriminatorConst.js';
-import { constructForOpenApiVersion, createConstConstraint, hasConstOrEnumConstraint, type Construct } from './discriminatorConstraintUtils.js';
+import { applyDiscriminatorConst } from './addDiscriminatorConst.js';
+import { constructForOpenApiVersion, createConstConstraint, hasConstOrEnumConstraint, isCoveredByNestedUnion, type Construct } from './discriminatorConstraintUtils.js';
 
 /**
  * Third implementation of allOfToOneOf using JSONPath library.
@@ -72,6 +72,8 @@ interface DiscriminatorInfo {
 interface WrapperInfo {
   wrapperName: string;
   childNames: string[];
+  /** The parent's mapping, before children placement points its self-reference at <Base>OneOf. */
+  mapping: Record<string, string>;
 }
 
 interface JSONPathResult {
@@ -213,7 +215,10 @@ function validateAndGetChildren(
     const inheritsFromParent = descendants.has(childName) || childName === parentName;
 
     if (inheritsFromParent) {
-      validChildren.push(childName);
+      // Several discriminator values may map to the same schema: it is still one branch
+      if (!validChildren.includes(childName)) {
+        validChildren.push(childName);
+      }
     } else {
       warnings.push(
         `Schema "${childName}" in discriminator mapping does not inherit from "${parentName}". ` +
@@ -310,6 +315,8 @@ function createPolymorphicWrappers(
       }
     }
 
+    const originalMapping = discInfo.mapping;
+
     // In children placement, add constraints to children (before building oneOf so mapping stays current).
     // oneOf-branches placement constrains the finished wrappers instead (addDiscriminatorConstToBranches).
     if (opts.addDiscriminatorConst !== false && opts.discriminatorConstPlacement === 'children') {
@@ -336,7 +343,7 @@ function createPolymorphicWrappers(
         mapping: discInfo.mapping
       }
     };
-    wrappers.set(parentName, { wrapperName, childNames: validChildren });
+    wrappers.set(parentName, { wrapperName, childNames: validChildren, mapping: originalMapping });
   }
 
   if (opts.onWarning) {
@@ -363,18 +370,20 @@ function addDiscriminatorConstToChildren(
   const updatedMapping: Record<string, string> = { ...discInfo.mapping };
   let mappingChanged = false;
 
-  // Build reverse lookup: childName -> discriminatorValue
-  const childToDiscValue = new Map(
-    Object.entries(discInfo.mapping)
-      .map(([value, ref]) => [refToName(ref), value])
-      .filter((pair): pair is [string, string] => pair[0] !== undefined)
-  );
+  // Build reverse lookup: childName -> discriminator values (several values may map to one schema)
+  const childToDiscValues = new Map<string, string[]>();
+  for (const [value, ref] of Object.entries(discInfo.mapping)) {
+    const childName = refToName(ref);
+    if (childName) {
+      childToDiscValues.set(childName, [...(childToDiscValues.get(childName) ?? []), value]);
+    }
+  }
 
   for (const childName of childNames) {
     const childSchema = schemas[childName];
-    const discriminatorValue = childToDiscValue.get(childName);
+    const discriminatorValues = childToDiscValues.get(childName);
 
-    if (!childSchema || !discriminatorValue) continue;
+    if (!childSchema || !discriminatorValues) continue;
 
     // Special handling for parent self-reference: create wrapper
     if (childName === parentName) {
@@ -382,10 +391,12 @@ function addDiscriminatorConstToChildren(
       schemas[wrapperName] = {
         allOf: [
           { $ref: `#/components/schemas/${parentName}` },
-          createConstConstraint(discInfo.propertyName, discriminatorValue, construct)
+          createConstConstraint(discInfo.propertyName, discriminatorValues, construct)
         ]
       };
-      updatedMapping[discriminatorValue] = `#/components/schemas/${wrapperName}`;
+      for (const value of discriminatorValues) {
+        updatedMapping[value] = `#/components/schemas/${wrapperName}`;
+      }
       mappingChanged = true;
       continue;
     }
@@ -402,8 +413,8 @@ function addDiscriminatorConstToChildren(
     }
 
     // Use shared helper to check for existing constraint
-    if (!hasConstOrEnumConstraint(childSchema, discInfo.propertyName, discriminatorValue)) {
-      childSchema.allOf.push(createConstConstraint(discInfo.propertyName, discriminatorValue, construct));
+    if (!hasConstOrEnumConstraint(childSchema, discInfo.propertyName, discriminatorValues)) {
+      childSchema.allOf.push(createConstConstraint(discInfo.propertyName, discriminatorValues, construct));
     }
   }
 
@@ -414,7 +425,8 @@ function addDiscriminatorConstToChildren(
  * Add discriminator constraints to the oneOf branches of the created wrappers
  * (oneOf-branches placement). Runs once chaining and merging are done, so each wrapper
  * has its final branches. A branch that points to another created wrapper is a nested
- * union whose own branches carry the constraints, so it is left as is.
+ * union whose own branches carry the constraints, so it is left as is, and other branches
+ * are constrained only to the values no such nested union admits.
  */
 function addDiscriminatorConstToBranches(
   schemas: Record<string, SchemaObject>,
@@ -424,16 +436,22 @@ function addDiscriminatorConstToBranches(
   const wrapperRefs = new Set(
     Array.from(wrappers.values(), ({ wrapperName }) => `#/components/schemas/${wrapperName}`)
   );
+  const wrapperMappings = new Map(Array.from(wrappers.values(), ({ wrapperName, mapping }) => [wrapperName, mapping]));
 
   for (const { wrapperName } of wrappers.values()) {
     const wrapper = schemas[wrapperName];
     if (!hasDiscriminator(wrapper) || !Array.isArray(wrapper.oneOf)) continue;
 
     const { propertyName, mapping } = wrapper.discriminator;
-    wrapper.oneOf = wrapper.oneOf.map((entry): SchemaReference | SchemaObject => {
+    const entries = wrapper.oneOf;
+    wrapper.oneOf = entries.map((entry): SchemaReference | SchemaObject => {
       if (!isSchemaReference(entry) || wrapperRefs.has(entry.$ref)) return entry;
 
-      const values = Object.keys(mapping).filter(value => mapping[value] === entry.$ref);
+      // Values a nested wrapper admits are left to it, unless it admits all of them
+      const mapped = Object.keys(mapping).filter(value => mapping[value] === entry.$ref);
+      const uncovered = mapped.filter(value =>
+        !isCoveredByNestedUnion(schemas, entries, value, entry.$ref, propertyName, wrapper, name => wrapperMappings.get(name)));
+      const values = uncovered.length > 0 ? uncovered : mapped;
       return values.length > 0
         ? { allOf: [{ $ref: entry.$ref }, createConstConstraint(propertyName, values, construct)] }
         : entry;
@@ -555,6 +573,62 @@ function chainPolymorphicWrappers(
         ? { $ref: `#/components/schemas/${nestedWrapper.wrapperName}` }
         : entry;
     });
+  }
+}
+
+/**
+ * Once wrappers are chained (and merged), make each one rely on a nested wrapper (a branch
+ * that is another created wrapper) only for the values that wrapper maps to the same schema
+ * (see `isCoveredByNestedUnion`):
+ * - a branch whose values are all admitted through another nested wrapper is dropped, so its
+ *   instances don't match two branches (a base mapping its subtypes' subtypes too). A nested
+ *   wrapper branch counts as a branch for its base;
+ * - with constraints on, a schema whose branch was chained to its own wrapper gets a constrained
+ *   branch for the values that wrapper does not map to it (a base missing from its own mapping).
+ */
+function reconcileNestedWrapperBranches(
+  schemas: Record<string, SchemaObject>,
+  wrappers: Map<string, WrapperInfo>,
+  construct: Construct,
+  addConstraints: boolean
+): void {
+  const wrapperMappings = new Map(Array.from(wrappers.values(), ({ wrapperName, mapping }) => [wrapperName, mapping]));
+  const schemaRef = (name: string): string => `#/components/schemas/${name}`;
+  const baseRefs = new Map(Array.from(wrappers.entries(), ([base, { wrapperName }]) => [schemaRef(wrapperName), schemaRef(base)]));
+
+  for (const [parentName, { wrapperName, mapping }] of wrappers.entries()) {
+    const wrapper = schemas[wrapperName];
+    const propertyName = wrapper?.discriminator?.propertyName;
+    if (!Array.isArray(wrapper?.oneOf) || !propertyName) continue;
+
+    const entries = wrapper.oneOf;
+    const valuesFor = (ref: string): string[] => Object.keys(mapping).filter(value => mapping[value] === ref);
+    const isCovered = (value: string, ref: string, through = entries): boolean =>
+      isCoveredByNestedUnion(schemas, through, value, ref, propertyName, wrapper, name => wrapperMappings.get(name));
+
+    const branches = entries.filter(entry => {
+      if (!isSchemaReference(entry)) return true;
+      // A nested wrapper branch stands for its base, and may be covered by another nested wrapper
+      const target = baseRefs.get(entry.$ref) ?? entry.$ref;
+      const others = entries.filter(other => other !== entry);
+      const values = valuesFor(target);
+      return values.length === 0 || !values.every(value => isCovered(value, target, others));
+    });
+
+    if (addConstraints) {
+      for (const ref of new Set(Object.values(mapping))) {
+        const childName = refToName(ref);
+        const nested = childName && childName !== parentName ? wrappers.get(childName) : undefined;
+        if (!nested || !entries.some(entry => isSchemaReference(entry) && entry.$ref === schemaRef(nested.wrapperName))) continue;
+
+        const uncovered = valuesFor(ref).filter(value => !isCovered(value, ref));
+        if (uncovered.length > 0) {
+          branches.push({ allOf: [{ $ref: ref }, createConstConstraint(propertyName, uncovered, construct)] });
+        }
+      }
+    }
+
+    wrapper.oneOf = branches;
   }
 }
 
@@ -820,6 +894,7 @@ export function allOfToOneOf(doc: OpenAPIDocument, opts: AllOfToOneOfOptions = {
 
   if (wrappers.size > 0) {
     removeDiscriminatorFromParents(schemas, wrappers, doc);
+    reconcileNestedWrapperBranches(schemas, wrappers, construct, shouldAddDiscriminatorConst);
   }
 
   if (shouldAddDiscriminatorConst && placement !== 'children') {
@@ -833,8 +908,7 @@ export function allOfToOneOf(doc: OpenAPIDocument, opts: AllOfToOneOfOptions = {
       mode: 'auto',
       placement,
       compatibilityMode: opts.discriminatorConstCompatibilityMode ?? true,
-      exclude: Array.from(wrappers.values(), ({ wrapperName }) => wrapperName),
-    });
+    }, Array.from(wrappers.values(), ({ wrapperName }) => wrapperName));
   }
 
   return doc;

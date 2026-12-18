@@ -1,11 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { addDiscriminatorConst, createConstConstraint, hasConstOrEnumConstraint } from "../src/lib/addDiscriminatorConst.js";
+import * as publicApi from "../src/index.js";
 import {
   TestDocBuilder,
   objectSchema,
   constraintFragment,
   hasConstraint,
   ref,
+  branchesAdmitting,
 } from "./testBuilders.js";
 
 type ConstraintKind = "const" | "enum";
@@ -388,6 +390,25 @@ describe("addDiscriminatorConst", () => {
     }
   });
 
+  describe("public API", () => {
+    it("takes only (doc, opts): extra arguments change nothing", () => {
+      const build = () => new TestDocBuilder()
+        .withOpenApi("3.1.0")
+        .withParent("Animal", "type", { cat: "Cat" })
+        .withSchema("Cat", objectSchema())
+        .build();
+      const expected = build();
+      addDiscriminatorConst(expected, {});
+
+      const doc = build();
+      (publicApi.addDiscriminatorConst as (...args: unknown[]) => unknown)(doc, {}, ["Animal"]);
+
+      expect(publicApi.addDiscriminatorConst.length).toBeLessThanOrEqual(2);
+      expect(publicApi).not.toHaveProperty("applyDiscriminatorConst");
+      expect(doc).toEqual(expected);
+    });
+  });
+
   describe("main function - no changes scenarios", () => {
     it("ignores schema without discriminator", () => {
       const doc: any = {
@@ -562,6 +583,198 @@ describe("addDiscriminatorConst", () => {
       expect(second.constAdded).toBe(0);
       expect(doc.components.schemas.Cat.allOf).toHaveLength(1);
       expectSchemaConstraint(doc, "Cat", "petType", ["cat", "feline"], "enum");
+    });
+  });
+
+  describe("nested unions", () => {
+    // Animal's union has PetUnion as a branch; PetUnion discriminates on the same property
+    // and admits Pet, Cat and Dog. Animal's mapping still names Pet directly.
+    function nestedUnionDoc(petUnionProperty = "type"): any {
+      return {
+        openapi: "3.1.0",
+        components: {
+          schemas: {
+            Animal: {
+              oneOf: [{ $ref: ref("Bird") }, { $ref: ref("PetUnion") }],
+              discriminator: { propertyName: "type", mapping: { Bird: ref("Bird"), Pet: ref("Pet") } },
+            },
+            PetUnion: {
+              oneOf: [{ $ref: ref("Pet") }, { $ref: ref("Cat") }, { $ref: ref("Dog") }],
+              discriminator: {
+                propertyName: petUnionProperty,
+                mapping: { Pet: ref("Pet"), Cat: ref("Cat"), Dog: ref("Dog") },
+              },
+            },
+            Pet: objectSchema({ type: { type: "string" } }),
+            Bird: objectSchema({ type: { type: "string" } }),
+            Cat: { allOf: [{ $ref: ref("Pet") }, objectSchema({ lives: { type: "integer" } })] },
+            Dog: { allOf: [{ $ref: ref("Pet") }, objectSchema({ bark: { type: "number" } })] },
+          },
+        },
+      };
+    }
+
+    it("does not add a branch for a value a nested union already admits (oneOf-branches)", () => {
+      const doc = nestedUnionDoc();
+
+      addDiscriminatorConst(doc);
+
+      expect(doc.components.schemas.Animal.oneOf).toHaveLength(2);
+      expect(doc.components.schemas.Animal.oneOf[1]).toEqual({ $ref: ref("PetUnion") });
+      for (const value of ["Bird", "Pet", "Cat", "Dog"]) {
+        expect(branchesAdmitting(doc, "Animal", "type", value), `Animal: ${value}`).toBe(1);
+      }
+    });
+
+    it("leaves a branch pointing at a nested union unconstrained when the mapping targets it (oneOf-branches)", () => {
+      const doc = nestedUnionDoc();
+      doc.components.schemas.Animal.discriminator.mapping.Pet = ref("PetUnion");
+
+      addDiscriminatorConst(doc);
+
+      expect(doc.components.schemas.Animal.oneOf[1]).toEqual({ $ref: ref("PetUnion") });
+      for (const value of ["Bird", "Pet", "Cat", "Dog"]) {
+        expect(branchesAdmitting(doc, "Animal", "type", value), `Animal: ${value}`).toBe(1);
+      }
+    });
+
+    // A nested union covers a value only if its own mapping maps that value to the same schema
+    // and it gets constrained itself. Otherwise the outer union still needs a constrained branch.
+    for (const [openapi, keyword] of [["3.0.3", "enum"], ["3.1.0", "const"]] as const) {
+      // Animal: Bird | PetUnion, mapping { Bird, Cat, Dog }; PetUnion: Cat | Dog
+      const petUnionDoc = (petUnionMapping?: Record<string, string>, animalMapping: Record<string, string> = { Bird: "Bird", Cat: "Cat", Dog: "Dog" }): any => ({
+        openapi,
+        components: {
+          schemas: {
+            Animal: {
+              oneOf: [{ $ref: ref("Bird") }, { $ref: ref("PetUnion") }],
+              discriminator: {
+                propertyName: "type",
+                mapping: Object.fromEntries(Object.entries(animalMapping).map(([value, name]) => [value, ref(name)])),
+              },
+            },
+            PetUnion: {
+              oneOf: [{ $ref: ref("Cat") }, { $ref: ref("Dog") }],
+              discriminator: {
+                propertyName: "type",
+                ...(petUnionMapping && {
+                  mapping: Object.fromEntries(Object.entries(petUnionMapping).map(([value, name]) => [value, ref(name)])),
+                }),
+              },
+            },
+            Bird: objectSchema({ type: { type: "string" } }),
+            Cat: objectSchema({ type: { type: "string" } }),
+            Dog: objectSchema({ type: { type: "string" } }),
+          },
+        },
+      });
+
+      const expectAnimalAdmitsOnce = (doc: any): void => {
+        for (const value of Object.keys(doc.components.schemas.Animal.discriminator.mapping)) {
+          expect(branchesAdmitting(doc, "Animal", "type", value), `Animal: ${value}`).toBe(1);
+        }
+        expect(JSON.stringify(doc)).not.toContain(keyword === "enum" ? '"const"' : '"enum"');
+      };
+
+      it(`adds a branch when the nested union has no mapping of its own (${openapi})`, () => {
+        const doc = petUnionDoc();
+
+        addDiscriminatorConst(doc);
+
+        expect(hasOneOfBranchConstraint(doc.components.schemas.Animal, "Cat", "type", "Cat", keyword)).toBe(true);
+        expect(hasOneOfBranchConstraint(doc.components.schemas.Animal, "Dog", "type", "Dog", keyword)).toBe(true);
+        expectAnimalAdmitsOnce(doc);
+      });
+
+      it(`adds a branch when the nested union maps the schema under another value (${openapi})`, () => {
+        const doc = petUnionDoc({ Cat: "Cat", Dog: "Dog" }, { Bird: "Bird", cat: "Cat" });
+
+        addDiscriminatorConst(doc);
+
+        expect(hasOneOfBranchConstraint(doc.components.schemas.Animal, "Cat", "type", "cat", keyword)).toBe(true);
+        expectAnimalAdmitsOnce(doc);
+      });
+
+      it(`adds a branch when the nested union is excluded (${openapi})`, () => {
+        const doc = petUnionDoc({ Cat: "Cat", Dog: "Dog" }, { Bird: "Bird", Cat: "Cat" });
+
+        addDiscriminatorConst(doc, { exclude: ["PetUnion"] });
+
+        expect(doc.components.schemas.PetUnion.oneOf).toEqual([{ $ref: ref("Cat") }, { $ref: ref("Dog") }]);
+        expectAnimalAdmitsOnce(doc);
+      });
+
+      // Animal: Mammal | Fish maps { Lion, Dog, Fish }; Mammal: Feline | Dog maps only Dog;
+      // Feline: Lion | Tiger maps { Lion, Tiger }. Mammal has no entry for Lion, but admits
+      // it through Feline, so Animal needs no Lion branch of its own.
+      const felineDoc = (felineMapping?: Record<string, string>): any => {
+        const toRefs = (mapping: Record<string, string>) =>
+          Object.fromEntries(Object.entries(mapping).map(([value, name]) => [value, ref(name)]));
+        return {
+          openapi,
+          components: {
+            schemas: {
+              Animal: {
+                oneOf: [{ $ref: ref("Mammal") }, { $ref: ref("Fish") }],
+                discriminator: { propertyName: "type", mapping: toRefs({ Lion: "Lion", Dog: "Dog", Fish: "Fish" }) },
+              },
+              Mammal: {
+                oneOf: [{ $ref: ref("Feline") }, { $ref: ref("Dog") }],
+                discriminator: { propertyName: "type", mapping: toRefs({ Dog: "Dog" }) },
+              },
+              Feline: {
+                oneOf: [{ $ref: ref("Lion") }, { $ref: ref("Tiger") }],
+                discriminator: { propertyName: "type", ...(felineMapping && { mapping: toRefs(felineMapping) }) },
+              },
+              ...Object.fromEntries(["Lion", "Tiger", "Dog", "Fish"].map(name => [name, objectSchema({ type: { type: "string" } })])),
+            },
+          },
+        };
+      };
+
+      it(`relies on a nested union for a value it admits through its own nested union (${openapi})`, () => {
+        const doc = felineDoc({ Lion: "Lion", Tiger: "Tiger" });
+
+        addDiscriminatorConst(doc);
+
+        expect(doc.components.schemas.Animal.oneOf.filter((entry: any) => entry.$ref === undefined)).toEqual([
+          { allOf: [{ $ref: ref("Fish") }, constraintFragment("type", "Fish", keyword)] },
+        ]);
+        expectAnimalAdmitsOnce(doc);
+      });
+
+      it(`adds a branch when the union reached through a nested union is not constrained (${openapi})`, () => {
+        for (const [doc, opts] of [[felineDoc(), {}], [felineDoc({ Lion: "Lion", Tiger: "Tiger" }), { exclude: ["Feline"] }]] as const) {
+          addDiscriminatorConst(doc, opts);
+
+          expect(hasOneOfBranchConstraint(doc.components.schemas.Animal, "Lion", "type", "Lion", keyword)).toBe(true);
+          expectAnimalAdmitsOnce(doc);
+        }
+      });
+    }
+
+    it("does not write constraints into a nested union (children)", () => {
+      const doc = nestedUnionDoc();
+      doc.components.schemas.Animal.discriminator.mapping.Pet = ref("PetUnion");
+
+      addDiscriminatorConst(doc, { placement: "children", compatibilityMode: true });
+
+      // This only checks where constraints go. PetUnion maps Pet next to Pet's own subtypes,
+      // so children placement can't make it exclusive (Cat and Dog inherit Pet's constraint):
+      // https://github.com/Amartus/oas-utils/issues/10
+      // Constraining PetUnion to "Pet" would reject Cat and Dog wherever PetUnion is used
+      expect(doc.components.schemas.PetUnion.allOf).toBeUndefined();
+      expectSchemaConstraint(doc, "Bird", "type", "Bird", "const");
+      expectSchemaConstraint(doc, "Cat", "type", "Cat", "const");
+    });
+
+    it("still constrains a nested union that discriminates on another property", () => {
+      const doc = nestedUnionDoc("petType");
+      doc.components.schemas.Animal.discriminator.mapping.Pet = ref("PetUnion");
+
+      addDiscriminatorConst(doc);
+
+      expect(hasOneOfBranchConstraint(doc.components.schemas.Animal, "PetUnion", "type", "Pet", "const")).toBe(true);
     });
   });
 

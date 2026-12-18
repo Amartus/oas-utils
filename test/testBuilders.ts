@@ -93,3 +93,33 @@ export class TestDocBuilder {
     return JSON.parse(JSON.stringify(this.doc));
   }
 }
+
+/**
+ * Whether a schema admits an instance whose discriminator property holds `value`, looking only
+ * at const/enum constraints on that property: allOf items must all admit, a oneOf must have
+ * exactly one admitting branch, refs are resolved against the component schemas.
+ */
+export function admitsDiscriminatorValue(doc: any, node: any, propName: string, value: string, seen: Set<string> = new Set()): boolean {
+  if (!node || typeof node !== "object") return true;
+  if (typeof node.$ref === "string") {
+    const name = node.$ref.replace("#/components/schemas/", "");
+    if (seen.has(name)) return true;
+    return admitsDiscriminatorValue(doc, doc.components.schemas[name], propName, value, new Set(seen).add(name));
+  }
+  const prop = node.properties?.[propName];
+  if (prop && "const" in prop && prop.const !== value) return false;
+  if (prop && Array.isArray(prop.enum) && !prop.enum.includes(value)) return false;
+  if (Array.isArray(node.allOf) && !node.allOf.every((item: any) => admitsDiscriminatorValue(doc, item, propName, value, seen))) {
+    return false;
+  }
+  if (Array.isArray(node.oneOf)) {
+    return node.oneOf.filter((item: any) => admitsDiscriminatorValue(doc, item, propName, value, seen)).length === 1;
+  }
+  return true;
+}
+
+/** How many oneOf branches of a component schema admit a discriminator value (1 means oneOf validates). */
+export function branchesAdmitting(doc: any, schemaName: string, propName: string, value: string): number {
+  const branches = doc.components.schemas[schemaName]?.oneOf ?? [];
+  return branches.filter((branch: any) => admitsDiscriminatorValue(doc, branch, propName, value, new Set([schemaName]))).length;
+}
