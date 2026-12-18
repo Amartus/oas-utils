@@ -860,13 +860,84 @@ describe.each(implementations)("allOfToOneOf ($name implementation)", ({ name, t
     }
   });
 
-  it("matches running addDiscriminatorConst after the transform for nested hierarchies", () => {
-    const combined = transform(nestedDoc(), { addDiscriminatorConstToExistingOneOf: true });
-    const separate = transform(nestedDoc(), { addDiscriminatorConst: false });
-    addDiscriminatorConst(separate);
+  /** Every mapping value of every oneOf + discriminator schema is admitted by exactly one branch. */
+  const expectEachMappedValueAdmittedOnce = (doc: any): void => {
+    for (const [name, schema] of Object.entries<any>(doc.components.schemas)) {
+      if (!Array.isArray(schema?.oneOf) || !schema.discriminator?.mapping) continue;
+      for (const value of Object.keys(schema.discriminator.mapping)) {
+        expect(branchesAdmitting(doc, name, schema.discriminator.propertyName, value), `${name}: ${value}`).toBe(1);
+      }
+    }
+  };
 
-    expect(combined).toEqual(separate);
+  // Pet is not in its own mapping: PetPolymorphic does not admit "Pet", so AnimalPolymorphic
+  // needs a constrained Pet branch next to PetPolymorphic.
+  const abstractPetDoc = (openapi = "3.0.0") => {
+    const doc = nestedDoc();
+    doc.openapi = openapi;
+    doc.components.schemas.Pet.discriminator.mapping = { Cat: ref("Cat"), Dog: ref("Dog") };
+    return doc;
+  };
+
+  // Animal also maps Cat's subtypes (TMF style). CatPolymorphic admits them, so
+  // AnimalPolymorphic must not list them again as branches of its own.
+  const grandchildrenDoc = (openapi = "3.0.0") => createDoc({
+    openapi,
+    paths: { ...jsonResponsePath("/animals", "Animal"), ...jsonResponsePath("/cats", "Cat") },
+    schemas: {
+      Animal: discriminatorSchema("type", { Animal: "Animal", Cat: "Cat", Panthera: "Panthera", Lion: "Lion" }, {
+        properties: { type: { type: "string" } },
+      }),
+      Cat: allOfChild("Animal", { lives: { type: "integer" } }, {
+        discriminator: { propertyName: "type", mapping: { Cat: ref("Cat"), Panthera: ref("Panthera"), Lion: ref("Lion") } },
+      }),
+      Panthera: allOfChild("Cat", { spots: { type: "string" } }),
+      Lion: allOfChild("Cat", { mane: { type: "string" } }),
+    },
   });
+
+  for (const openapi of ["3.0.3", "3.1.0"]) {
+    const keyword = openapi === "3.1.0" ? "const" : "enum";
+    for (const placement of placements) {
+      it(`does not list subtypes a nested wrapper admits as branches of their own (${openapi}, ${placement})`, () => {
+        const result = transform(grandchildrenDoc(openapi), { discriminatorConstPlacement: placement });
+
+        expect(result.components.schemas.AnimalPolymorphic.oneOf.map(branchRef))
+          .toEqual([ref(placement === "children" ? "AnimalOneOf" : "Animal"), ref("CatPolymorphic")]);
+        expect(JSON.stringify(result)).not.toContain(keyword === "enum" ? '"const"' : '"enum"');
+        expectEachMappedValueAdmittedOnce(result);
+      });
+
+      it(`admits an intermediate base missing from its own mapping (${openapi}, ${placement})`, () => {
+        const result = transform(abstractPetDoc(openapi), { discriminatorConstPlacement: placement });
+
+        expect(result.components.schemas.AnimalPolymorphic.oneOf.map(branchRef))
+          .toEqual([ref(placement === "children" ? "AnimalOneOf" : "Animal"), ref("PetPolymorphic"), ref("Bird"), ref("Pet")]);
+        expect(JSON.stringify(result)).not.toContain(keyword === "enum" ? '"const"' : '"enum"');
+        expectEachMappedValueAdmittedOnce(result);
+      });
+    }
+  }
+
+  it("admits each mapped value once in the extensible fixture with default options", async () => {
+    const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    const input = await loadYaml(path.resolve(__dirname, "resources", "extensible-allof-nested-discriminators.input.yaml"));
+
+    const result = transform(input, { addDiscriminatorConstToExistingOneOf: true });
+
+    expect(result.components.schemas.AnimalPolymorphic.oneOf.map(branchRef)).toEqual([ref("Animal"), ref("CatPolymorphic")]);
+    expectEachMappedValueAdmittedOnce(result);
+  });
+
+  for (const [name, doc] of [["nested", nestedDoc], ["abstract intermediate base", abstractPetDoc], ["grandchildren mapped", grandchildrenDoc]] as const) {
+    it(`matches running addDiscriminatorConst after the transform for nested hierarchies (${name})`, () => {
+      const combined = transform(doc(), { addDiscriminatorConstToExistingOneOf: true });
+      const separate = transform(doc(), { addDiscriminatorConst: false });
+      addDiscriminatorConst(separate);
+
+      expect(combined).toEqual(separate);
+    });
+  }
 
   // A oneOf from the input document that references a base which gets its own wrapper
   // is redirected to that wrapper: its branch must keep admitting the base's subtypes,
