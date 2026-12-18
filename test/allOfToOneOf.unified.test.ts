@@ -970,6 +970,33 @@ describe.each(implementations)("allOfToOneOf ($name implementation)", ({ name, t
     }
   }
 
+  // Animal maps Panthera under two values; CatPolymorphic admits only "Panthera", so the
+  // Panthera branch Animal keeps must admit only "panthera".
+  for (const openapi of ["3.0.3", "3.1.0"]) {
+    it(`constrains a branch partly covered by a nested wrapper to the other values (${openapi})`, () => {
+      const doc = () => createDoc({
+        openapi,
+        paths: { ...jsonResponsePath("/animals", "Animal"), ...jsonResponsePath("/cats", "Cat") },
+        schemas: {
+          Animal: discriminatorSchema("type", { Cat: "Cat", Panthera: "Panthera", panthera: "Panthera" }, {
+            properties: { type: { type: "string" } },
+          }),
+          Cat: allOfChild("Animal", { lives: { type: "integer" } }, {
+            discriminator: { propertyName: "type", mapping: { Cat: ref("Cat"), Panthera: ref("Panthera") } },
+          }),
+          Panthera: allOfChild("Cat", { spots: { type: "string" } }),
+        },
+      });
+
+      const combined = transform(doc(), { addDiscriminatorConstToExistingOneOf: true });
+      expectEachMappedValueAdmittedOnce(combined);
+
+      const separate = transform(doc(), { addDiscriminatorConst: false });
+      addDiscriminatorConst(separate);
+      expect(combined).toEqual(separate);
+    });
+  }
+
   it("admits each mapped value once in the extensible fixture with default options", async () => {
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
     const input = await loadYaml(path.resolve(__dirname, "resources", "extensible-allof-nested-discriminators.input.yaml"));

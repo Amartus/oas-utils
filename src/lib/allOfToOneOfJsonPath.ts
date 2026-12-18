@@ -425,7 +425,8 @@ function addDiscriminatorConstToChildren(
  * Add discriminator constraints to the oneOf branches of the created wrappers
  * (oneOf-branches placement). Runs once chaining and merging are done, so each wrapper
  * has its final branches. A branch that points to another created wrapper is a nested
- * union whose own branches carry the constraints, so it is left as is.
+ * union whose own branches carry the constraints, so it is left as is, and other branches
+ * are constrained only to the values no such nested union admits.
  */
 function addDiscriminatorConstToBranches(
   schemas: Record<string, SchemaObject>,
@@ -435,16 +436,22 @@ function addDiscriminatorConstToBranches(
   const wrapperRefs = new Set(
     Array.from(wrappers.values(), ({ wrapperName }) => `#/components/schemas/${wrapperName}`)
   );
+  const wrapperMappings = new Map(Array.from(wrappers.values(), ({ wrapperName, mapping }) => [wrapperName, mapping]));
 
   for (const { wrapperName } of wrappers.values()) {
     const wrapper = schemas[wrapperName];
     if (!hasDiscriminator(wrapper) || !Array.isArray(wrapper.oneOf)) continue;
 
     const { propertyName, mapping } = wrapper.discriminator;
-    wrapper.oneOf = wrapper.oneOf.map((entry): SchemaReference | SchemaObject => {
+    const entries = wrapper.oneOf;
+    wrapper.oneOf = entries.map((entry): SchemaReference | SchemaObject => {
       if (!isSchemaReference(entry) || wrapperRefs.has(entry.$ref)) return entry;
 
-      const values = Object.keys(mapping).filter(value => mapping[value] === entry.$ref);
+      // Values a nested wrapper admits are left to it, unless it admits all of them
+      const mapped = Object.keys(mapping).filter(value => mapping[value] === entry.$ref);
+      const uncovered = mapped.filter(value =>
+        !isCoveredByNestedUnion(schemas, entries, value, entry.$ref, propertyName, wrapper, name => wrapperMappings.get(name)));
+      const values = uncovered.length > 0 ? uncovered : mapped;
       return values.length > 0
         ? { allOf: [{ $ref: entry.$ref }, createConstConstraint(propertyName, values, construct)] }
         : entry;
