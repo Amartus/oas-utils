@@ -20,7 +20,7 @@ import type { DiscriminatorContext } from './addDiscriminatorConst.types.js';
  *    parent's `oneOf`. Values a nested union branch (a `oneOf` branch that discriminates on the
  *    same property) maps to the same schema, and will be constrained to admit, are left to it
  *    (see `isCoveredByNestedUnion`); the new entry is constrained to the other values, and not
- *    added if there are none.
+ *    added if there are none. Entries found below are constrained to those other values too.
  *
  * 3. **Entry found, already constrained** - skips silently (idempotent).
  *
@@ -52,23 +52,25 @@ export function addConstraintsToOneOfBranches(ctx: DiscriminatorContext): boolea
     }
 
     const index = oneOfEntries.findIndex(entry => oneOfEntryTargetsRef(entry, ref));
-    const constraint = createConstConstraint(propertyName, values, construct, discriminatorPropertyType);
+    const uncovered = values.filter(
+      value => !isCoveredByNestedUnion(schemas, oneOfEntries, value, ref, propertyName, schema, nestedUnionMapping)
+    );
+    // A schema with a branch of its own keeps all its values if a nested union covers every one
+    const constraintValues = uncovered.length > 0 ? uncovered : values;
+    const constraint = createConstConstraint(propertyName, constraintValues, construct, discriminatorPropertyType);
 
     if (index === -1) {
-      const uncovered = values.filter(
-        value => !isCoveredByNestedUnion(schemas, oneOfEntries, value, ref, propertyName, schema, nestedUnionMapping)
-      );
       if (uncovered.length === 0) {
         continue;
       }
-      oneOfEntries.push({ allOf: [{ $ref: ref }, createConstConstraint(propertyName, uncovered, construct, discriminatorPropertyType)] });
+      oneOfEntries.push({ allOf: [{ $ref: ref }, constraint] });
       schemaUpdated = true;
       result.constAdded++;
       continue;
     }
 
     const existing = oneOfEntries[index];
-    if (hasConstraintInOneOfEntry(existing, propertyName, values)) {
+    if (hasConstraintInOneOfEntry(existing, propertyName, constraintValues)) {
       continue;
     }
 

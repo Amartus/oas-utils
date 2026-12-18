@@ -929,6 +929,22 @@ describe.each(implementations)("allOfToOneOf ($name implementation)", ({ name, t
     expectEachMappedValueAdmittedOnce(result);
   });
 
+  // Animal also maps Kitty to Pet. PetPolymorphic admits "Pet" but not "Kitty", so the Pet
+  // branch next to it is constrained to "Kitty" only, and a second run must leave it so.
+  for (const mergeNestedOneOf of [false, true]) {
+    it(`admits a wrapped base's extra value once, and add-discriminator-const keeps it so (merge nested oneOf: ${mergeNestedOneOf})`, () => {
+      const doc = nestedDoc();
+      doc.components.schemas.Animal.discriminator.mapping.Kitty = ref("Pet");
+
+      const result = transform(doc, { addDiscriminatorConstToExistingOneOf: true, mergeNestedOneOf });
+      expectEachMappedValueAdmittedOnce(result);
+
+      const before = deepClone(result);
+      addDiscriminatorConst(result);
+      expect(result).toEqual(before);
+    });
+  }
+
   for (const [name, doc] of [["nested", nestedDoc], ["abstract intermediate base", abstractPetDoc], ["grandchildren mapped", grandchildrenDoc]] as const) {
     it(`matches running addDiscriminatorConst after the transform for nested hierarchies (${name})`, () => {
       const combined = transform(doc(), { addDiscriminatorConstToExistingOneOf: true });

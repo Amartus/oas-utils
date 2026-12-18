@@ -570,9 +570,9 @@ function chainPolymorphicWrappers(
 }
 
 /**
- * Once wrappers are chained, make each one rely on a nested wrapper (a branch that is another
- * created wrapper) only for the values that wrapper maps to the same schema (see
- * `isCoveredByNestedUnion`):
+ * Once wrappers are chained (and merged), make each one rely on a nested wrapper (a branch
+ * that is another created wrapper) only for the values that wrapper maps to the same schema
+ * (see `isCoveredByNestedUnion`):
  * - a branch whose values are all admitted through a nested wrapper is dropped, so its
  *   instances don't match two branches (a base mapping its subtypes' subtypes too);
  * - with constraints on, a schema whose branch was chained to its own wrapper gets a constrained
@@ -872,7 +872,6 @@ export function allOfToOneOf(doc: OpenAPIDocument, opts: AllOfToOneOfOptions = {
   if (wrappers.size > 0) {
     replaceReferencesWithWrappers(doc, wrappers);
     chainPolymorphicWrappers(schemas, wrappers);
-    reconcileNestedWrapperBranches(schemas, wrappers, construct, shouldAddDiscriminatorConst);
     updateExistingOneOfReferences(schemas, wrappers, opts);
   }
 
@@ -883,6 +882,7 @@ export function allOfToOneOf(doc: OpenAPIDocument, opts: AllOfToOneOfOptions = {
 
   if (wrappers.size > 0) {
     removeDiscriminatorFromParents(schemas, wrappers, doc);
+    reconcileNestedWrapperBranches(schemas, wrappers, construct, shouldAddDiscriminatorConst);
   }
 
   if (shouldAddDiscriminatorConst && placement !== 'children') {
