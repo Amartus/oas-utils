@@ -103,7 +103,7 @@ Options:
 - --no-add-discriminator-const-to-existing-oneof: do not add discriminator constraints for pre-existing `oneOf + discriminator` schemas.
 - --discriminator-const-placement: where discriminator constraints are injected:
   - `oneOf-branches` (default): wraps each oneOf branch as `allOf: [$ref, constraint]`; child schemas are left unchanged.
-  - `children` (legacy): injects constraints directly into mapped child schemas; a base mapped to itself gets a `<Base>OneOf` schema carrying its constraint.
+  - `children` (legacy): injects constraints directly into mapped child schemas; a base mapped to itself gets a `<Base>OneOf` schema carrying its constraint. An intermediate base that is missing from its own mapping gets a constrained `allOf: [$ref, constraint]` branch in its parent's wrapper instead, since a constraint on the base itself would reject its subtypes.
 - --discriminator-const-compatibility-mode: only relevant for `children` placement; skips allOf parent schemas if another mapped schema extends them.
 
 Constraints use `const` for OpenAPI 3.1.x documents and `enum` otherwise, the same keyword `add-discriminator-const` picks in its default `auto` mode; the document's `openapi` version is not changed. Each mapped schema is constrained once, in the place the placement names (`children` placement has known exceptions: [#12](https://github.com/Amartus/oas-utils/issues/12), [#13](https://github.com/Amartus/oas-utils/issues/13)).
