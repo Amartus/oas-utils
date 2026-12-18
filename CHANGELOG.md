@@ -17,8 +17,8 @@
 - `exclude` option on `addDiscriminatorConst`: names of `oneOf` + discriminator schemas to leave untouched. A union that has an excluded union as a branch does not rely on it to admit the values it maps.
 
 ### Known limitations
-- `children` placement cannot make every hierarchy exclusive: a base mapped to itself that has subtypes, run through `add-discriminator-const` alone ([#10](https://github.com/Amartus/oas-utils/issues/10)); `children` with `--merge-nested-oneof` ([#11](https://github.com/Amartus/oas-utils/issues/11)); an intermediate base that only gets its wrapper in the second pass ([#12](https://github.com/Amartus/oas-utils/issues/12)); a schema mapped by two parents under different values ([#13](https://github.com/Amartus/oas-utils/issues/13)). Use the default `oneOf-branches` placement where possible.
-- A schema shared by two sibling nested unions cannot be made exclusive ([#14](https://github.com/Amartus/oas-utils/issues/14)), and a nested base that an ancestor also maps under an alias still leaves its subtypes matching two branches ([#15](https://github.com/Amartus/oas-utils/issues/15)).
+- `children` placement can leave some values matching no branch or two: a base mapped to itself that has subtypes, run through `add-discriminator-const` alone ([#10](https://github.com/Amartus/oas-utils/issues/10)); `children` with `--merge-nested-oneof` ([#11](https://github.com/Amartus/oas-utils/issues/11)); an intermediate base that only gets its wrapper in the second pass ([#12](https://github.com/Amartus/oas-utils/issues/12)); a schema mapped by two parents under different values ([#13](https://github.com/Amartus/oas-utils/issues/13)). Use the default `oneOf-branches` placement where possible.
+- `add-discriminator-const` cannot make a schema shared by two sibling nested unions exclusive ([#14](https://github.com/Amartus/oas-utils/issues/14)), and with `allof-to-oneof` a nested base that an ancestor also maps under an alias still leaves its subtypes matching two branches ([#15](https://github.com/Amartus/oas-utils/issues/15)).
 
 ## [0.10.5] - 2026-07-27
 ### Fixed
