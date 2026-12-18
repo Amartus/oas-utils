@@ -683,6 +683,54 @@ describe("addDiscriminatorConst", () => {
         expect(doc.components.schemas.PetUnion.oneOf).toEqual([{ $ref: ref("Cat") }, { $ref: ref("Dog") }]);
         expectAnimalAdmitsOnce(doc);
       });
+
+      // Animal: Mammal | Fish maps { Lion, Dog, Fish }; Mammal: Feline | Dog maps only Dog;
+      // Feline: Lion | Tiger maps { Lion, Tiger }. Mammal has no entry for Lion, but admits
+      // it through Feline, so Animal needs no Lion branch of its own.
+      const felineDoc = (felineMapping?: Record<string, string>): any => {
+        const toRefs = (mapping: Record<string, string>) =>
+          Object.fromEntries(Object.entries(mapping).map(([value, name]) => [value, ref(name)]));
+        return {
+          openapi,
+          components: {
+            schemas: {
+              Animal: {
+                oneOf: [{ $ref: ref("Mammal") }, { $ref: ref("Fish") }],
+                discriminator: { propertyName: "type", mapping: toRefs({ Lion: "Lion", Dog: "Dog", Fish: "Fish" }) },
+              },
+              Mammal: {
+                oneOf: [{ $ref: ref("Feline") }, { $ref: ref("Dog") }],
+                discriminator: { propertyName: "type", mapping: toRefs({ Dog: "Dog" }) },
+              },
+              Feline: {
+                oneOf: [{ $ref: ref("Lion") }, { $ref: ref("Tiger") }],
+                discriminator: { propertyName: "type", ...(felineMapping && { mapping: toRefs(felineMapping) }) },
+              },
+              ...Object.fromEntries(["Lion", "Tiger", "Dog", "Fish"].map(name => [name, objectSchema({ type: { type: "string" } })])),
+            },
+          },
+        };
+      };
+
+      it(`relies on a nested union for a value it admits through its own nested union (${openapi})`, () => {
+        const doc = felineDoc({ Lion: "Lion", Tiger: "Tiger" });
+
+        addDiscriminatorConst(doc);
+
+        expect(doc.components.schemas.Animal.oneOf.filter((entry: any) => entry.$ref === undefined)).toEqual([
+          { allOf: [{ $ref: ref("Fish") }, constraintFragment("type", "Fish", keyword)] },
+        ]);
+        expectAnimalAdmitsOnce(doc);
+      });
+
+      it(`adds a branch when the union reached through a nested union is not constrained (${openapi})`, () => {
+        for (const [doc, opts] of [[felineDoc(), {}], [felineDoc({ Lion: "Lion", Tiger: "Tiger" }), { exclude: ["Feline"] }]] as const) {
+          addDiscriminatorConst(doc, opts);
+
+          expect(hasOneOfBranchConstraint(doc.components.schemas.Animal, "Lion", "type", "Lion", keyword)).toBe(true);
+          expectAnimalAdmitsOnce(doc);
+        }
+      });
     }
 
     it("does not write constraints into a nested union (children)", () => {

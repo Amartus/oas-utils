@@ -183,9 +183,11 @@ export function isNestedUnion(schemas: Record<string, unknown>, ref: string, pro
 /**
  * Whether the mapping value `value` -> `ref` is admitted through a nested union (see
  * `isNestedUnion`) that is one of `oneOfEntries`: one whose own mapping maps `value` to the same
- * `ref`, so its own constraints admit that value. `mappingOf` gives, by schema name, the mapping
- * a nested union is constrained to admit, or `undefined` for a union that won't be constrained
- * (excluded, or without a mapping). Such a union covers nothing: the value needs its own branch.
+ * `ref`, so its own constraints admit that value, or that has no entry for `value` but admits it
+ * the same way through one of its own nested unions. `mappingOf` gives, by schema name, the
+ * mapping a nested union is constrained to admit, or `undefined` for a union that won't be
+ * constrained (excluded, or without a mapping). Such a union covers nothing: the value needs its
+ * own branch.
  */
 export function isCoveredByNestedUnion(
   schemas: Record<string, unknown>,
@@ -194,16 +196,25 @@ export function isCoveredByNestedUnion(
   ref: string,
   propertyName: string,
   owner: unknown,
-  mappingOf: (unionName: string) => Record<string, string> | undefined
+  mappingOf: (unionName: string) => Record<string, string> | undefined,
+  visited: Set<string> = new Set()
 ): boolean {
   return oneOfEntries.some(entry => {
     const entryRef = oneOfEntryRef(entry);
     const unionName = entryRef ? refToName(entryRef) : undefined;
-    return Boolean(
-      entryRef &&
-      unionName &&
-      isNestedUnion(schemas, entryRef, propertyName, owner) &&
-      mappingOf(unionName)?.[value] === ref
-    );
+    if (!entryRef || !unionName || visited.has(unionName) || !isNestedUnion(schemas, entryRef, propertyName, owner)) {
+      return false;
+    }
+    visited.add(unionName);
+
+    const mapping = mappingOf(unionName);
+    if (!mapping) {
+      return false;
+    }
+    if (Object.hasOwn(mapping, value)) {
+      return mapping[value] === ref;
+    }
+    const nestedEntries = schemaForRef(schemas, entryRef)!.oneOf as unknown[];
+    return isCoveredByNestedUnion(schemas, nestedEntries, value, ref, propertyName, owner, mappingOf, visited);
   });
 }
