@@ -573,8 +573,9 @@ function chainPolymorphicWrappers(
  * Once wrappers are chained (and merged), make each one rely on a nested wrapper (a branch
  * that is another created wrapper) only for the values that wrapper maps to the same schema
  * (see `isCoveredByNestedUnion`):
- * - a branch whose values are all admitted through a nested wrapper is dropped, so its
- *   instances don't match two branches (a base mapping its subtypes' subtypes too);
+ * - a branch whose values are all admitted through another nested wrapper is dropped, so its
+ *   instances don't match two branches (a base mapping its subtypes' subtypes too). A nested
+ *   wrapper branch counts as a branch for its base;
  * - with constraints on, a schema whose branch was chained to its own wrapper gets a constrained
  *   branch for the values that wrapper does not map to it (a base missing from its own mapping).
  */
@@ -586,6 +587,7 @@ function reconcileNestedWrapperBranches(
 ): void {
   const wrapperMappings = new Map(Array.from(wrappers.values(), ({ wrapperName, mapping }) => [wrapperName, mapping]));
   const schemaRef = (name: string): string => `#/components/schemas/${name}`;
+  const baseRefs = new Map(Array.from(wrappers.entries(), ([base, { wrapperName }]) => [schemaRef(wrapperName), schemaRef(base)]));
 
   for (const [parentName, { wrapperName, mapping }] of wrappers.entries()) {
     const wrapper = schemas[wrapperName];
@@ -594,13 +596,16 @@ function reconcileNestedWrapperBranches(
 
     const entries = wrapper.oneOf;
     const valuesFor = (ref: string): string[] => Object.keys(mapping).filter(value => mapping[value] === ref);
-    const isCovered = (value: string, ref: string): boolean =>
-      isCoveredByNestedUnion(schemas, entries, value, ref, propertyName, wrapper, name => wrapperMappings.get(name));
+    const isCovered = (value: string, ref: string, through = entries): boolean =>
+      isCoveredByNestedUnion(schemas, through, value, ref, propertyName, wrapper, name => wrapperMappings.get(name));
 
     const branches = entries.filter(entry => {
-      if (!isSchemaReference(entry) || wrapperMappings.has(refToName(entry.$ref) ?? '')) return true;
-      const values = valuesFor(entry.$ref);
-      return values.length === 0 || !values.every(value => isCovered(value, entry.$ref));
+      if (!isSchemaReference(entry)) return true;
+      // A nested wrapper branch stands for its base, and may be covered by another nested wrapper
+      const target = baseRefs.get(entry.$ref) ?? entry.$ref;
+      const others = entries.filter(other => other !== entry);
+      const values = valuesFor(target);
+      return values.length === 0 || !values.every(value => isCovered(value, target, others));
     });
 
     if (addConstraints) {

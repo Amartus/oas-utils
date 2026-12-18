@@ -919,6 +919,57 @@ describe.each(implementations)("allOfToOneOf ($name implementation)", ({ name, t
     }
   }
 
+  // Three levels: Animal maps Mammal, Cat and Lion; Mammal maps Cat and Lion (or only Cat);
+  // Cat maps Lion. MammalPolymorphic admits Cat and Lion, so AnimalPolymorphic must list
+  // neither CatPolymorphic nor Lion next to it.
+  const threeLevelDoc = (openapi: string, mammalMapsLion: boolean) => createDoc({
+    openapi,
+    paths: { ...jsonResponsePath("/animals", "Animal"), ...jsonResponsePath("/mammals", "Mammal"), ...jsonResponsePath("/cats", "Cat") },
+    schemas: {
+      Animal: discriminatorSchema("type", { Animal: "Animal", Mammal: "Mammal", Cat: "Cat", Lion: "Lion" }, {
+        properties: { type: { type: "string" } },
+      }),
+      Mammal: allOfChild("Animal", { fur: { type: "string" } }, {
+        discriminator: {
+          propertyName: "type",
+          mapping: { Mammal: ref("Mammal"), Cat: ref("Cat"), ...(mammalMapsLion && { Lion: ref("Lion") }) },
+        },
+      }),
+      Cat: allOfChild("Mammal", { lives: { type: "integer" } }, {
+        discriminator: { propertyName: "type", mapping: { Cat: ref("Cat"), Lion: ref("Lion") } },
+      }),
+      Lion: allOfChild("Cat", { mane: { type: "string" } }),
+    },
+  });
+
+  for (const openapi of ["3.0.3", "3.1.0"]) {
+    for (const mammalMapsLion of [true, false]) {
+      const shape = `${openapi}, Mammal maps Lion: ${mammalMapsLion}`;
+
+      for (const mergeNestedOneOf of [false, true]) {
+        it(`does not list a nested wrapper another nested wrapper admits (${shape}, merge nested oneOf: ${mergeNestedOneOf})`, () => {
+          const combined = transform(threeLevelDoc(openapi, mammalMapsLion), { addDiscriminatorConstToExistingOneOf: true, mergeNestedOneOf });
+          expectEachMappedValueAdmittedOnce(combined);
+          if (!mergeNestedOneOf) {
+            expect(combined.components.schemas.AnimalPolymorphic.oneOf.map(branchRef)).toEqual([ref("Animal"), ref("MammalPolymorphic")]);
+          }
+
+          const separate = transform(threeLevelDoc(openapi, mammalMapsLion), { addDiscriminatorConst: false, mergeNestedOneOf });
+          addDiscriminatorConst(separate);
+          expectEachMappedValueAdmittedOnce(separate);
+          expect(combined).toEqual(separate);
+        });
+      }
+
+      it(`does not list a nested wrapper another nested wrapper admits (${shape}, children)`, () => {
+        const result = transform(threeLevelDoc(openapi, mammalMapsLion), { discriminatorConstPlacement: "children" });
+
+        expect(result.components.schemas.AnimalPolymorphic.oneOf.map(branchRef)).toEqual([ref("AnimalOneOf"), ref("MammalPolymorphic")]);
+        expectEachMappedValueAdmittedOnce(result);
+      });
+    }
+  }
+
   it("admits each mapped value once in the extensible fixture with default options", async () => {
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
     const input = await loadYaml(path.resolve(__dirname, "resources", "extensible-allof-nested-discriminators.input.yaml"));
