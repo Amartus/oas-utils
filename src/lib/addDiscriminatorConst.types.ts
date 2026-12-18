@@ -42,7 +42,8 @@ export interface AddDiscriminatorConstOptions {
 
   /**
    * Names of oneOf + discriminator schemas to leave untouched: their oneOf branches
-   * and mapped children receive no constraints on their behalf.
+   * and mapped children receive no constraints on their behalf. A union that has an
+   * excluded union as a branch does not rely on it to admit the values it maps.
    */
   exclude?: string[];
 
@@ -82,6 +83,11 @@ export interface DiscriminatorContext {
   mappingTargets: DiscriminatorMappingTarget[];
   /** Whether to emit `const` or `enum` constraints. */
   construct: Construct;
+  /**
+   * The mapping a nested union is constrained to admit, by schema name, or `undefined` if it
+   * won't be constrained (excluded, or without a mapping).
+   */
+  nestedUnionMapping: (unionName: string) => Record<string, string> | undefined;
   /**
    * When `true`, intermediate parent schemas that are composed via `allOf` by another
    * mapped child are skipped to avoid double-constraining abstract base types.

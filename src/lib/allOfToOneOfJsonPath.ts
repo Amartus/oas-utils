@@ -840,8 +840,7 @@ export function allOfToOneOf(doc: OpenAPIDocument, opts: AllOfToOneOfOptions = {
       mode: 'auto',
       placement,
       compatibilityMode: opts.discriminatorConstCompatibilityMode ?? true,
-      exclude: Array.from(wrappers.values(), ({ wrapperName }) => wrapperName),
-    });
+    }, Array.from(wrappers.values(), ({ wrapperName }) => wrapperName));
   }
 
   return doc;

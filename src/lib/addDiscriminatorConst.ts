@@ -165,6 +165,7 @@ function createDiscriminatorContext(
   mappingTargets: DiscriminatorMappingTarget[],
   construct: Construct,
   compatibilityMode: boolean,
+  nestedUnionMapping: DiscriminatorContext['nestedUnionMapping'],
   result: AddDiscriminatorConstResult
 ): DiscriminatorContext {
   return {
@@ -176,6 +177,7 @@ function createDiscriminatorContext(
     mappingTargets,
     construct,
     compatibilityMode,
+    nestedUnionMapping,
     result,
   };
 }
@@ -199,11 +201,14 @@ function createDiscriminatorContext(
  * 
  * @param doc - The OpenAPI document (will be modified in-place)
  * @param opts - Optional configuration
+ * @param constrainedUnions - Internal (used by allOfToOneOf for the wrappers it has constrained):
+ *   unions skipped like `opts.exclude`, but still relied on to admit the values they map.
  * @returns Result summary
  */
 export function addDiscriminatorConst(
   doc: any,
-  opts: AddDiscriminatorConstOptions = {}
+  opts: AddDiscriminatorConstOptions = {},
+  constrainedUnions: string[] = []
 ): AddDiscriminatorConstResult {
   const result: AddDiscriminatorConstResult = {
     schemasUpdated: 0,
@@ -221,12 +226,20 @@ export function addDiscriminatorConst(
   const compatibilityMode = opts.compatibilityMode ?? false;
   const forceUplift = opts.forceUplift ?? false;
   const exclude = new Set(opts.exclude ?? []);
+  const skip = new Set([...exclude, ...constrainedUnions]);
   const construct = resolveConstruct(doc as Record<string, unknown>, mode, forceUplift, result, opts.onWarning);
   const parentIndex = buildAncestorIndex(schemas);
+  // An excluded union is left unconstrained, so it can't be relied on to admit what it maps
+  const nestedUnionMapping = (unionName: string): Record<string, string> | undefined => {
+    const union = schemas[unionName];
+    if (exclude.has(unionName) || !isValidObject(union) || !isValidObject(union.discriminator)) return undefined;
+    const mapping = union.discriminator.mapping;
+    return isValidObject(mapping) ? mapping as Record<string, string> : undefined;
+  };
 
   // Process schemas with oneOf + discriminator.mapping
   for (const [schemaName, schema] of Object.entries(schemas)) {
-    if (!isValidObject(schema) || exclude.has(schemaName)) continue;
+    if (!isValidObject(schema) || skip.has(schemaName)) continue;
 
     // Only target schemas with oneOf + discriminator.mapping
     if (!Array.isArray(schema.oneOf) || !isValidObject(schema.discriminator)) continue;
@@ -250,6 +263,7 @@ export function addDiscriminatorConst(
       mappingTargets,
       construct,
       compatibilityMode,
+      nestedUnionMapping,
       result
     );
 

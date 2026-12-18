@@ -1,3 +1,5 @@
+import { refToName } from './oasUtils.js';
+
 export type Construct = 'const' | 'enum';
 
 const isValidObject = (obj: unknown): obj is Record<string, unknown> =>
@@ -179,32 +181,29 @@ export function isNestedUnion(schemas: Record<string, unknown>, ref: string, pro
 }
 
 /**
- * Whether `ref` is a branch of a nested union (see `isNestedUnion`) reachable from `oneOfEntries`,
- * directly or through further nested unions. A mapping value whose schema is reachable this way
- * is already covered by that nested union and needs no branch of its own.
+ * Whether the mapping value `value` -> `ref` is admitted through a nested union (see
+ * `isNestedUnion`) that is one of `oneOfEntries`: one whose own mapping maps `value` to the same
+ * `ref`, so its own constraints admit that value. `mappingOf` gives, by schema name, the mapping
+ * a nested union is constrained to admit, or `undefined` for a union that won't be constrained
+ * (excluded, or without a mapping). Such a union covers nothing: the value needs its own branch.
  */
-export function isReachableThroughNestedUnion(
+export function isCoveredByNestedUnion(
   schemas: Record<string, unknown>,
   oneOfEntries: unknown[],
+  value: string,
   ref: string,
   propertyName: string,
-  owner?: unknown,
-  visited: Set<string> = new Set()
+  owner: unknown,
+  mappingOf: (unionName: string) => Record<string, string> | undefined
 ): boolean {
-  for (const entry of oneOfEntries) {
+  return oneOfEntries.some(entry => {
     const entryRef = oneOfEntryRef(entry);
-    if (!entryRef || visited.has(entryRef) || !isNestedUnion(schemas, entryRef, propertyName, owner)) {
-      continue;
-    }
-    visited.add(entryRef);
-
-    const nestedEntries = schemaForRef(schemas, entryRef)!.oneOf as unknown[];
-    if (nestedEntries.some(nested => oneOfEntryTargetsRef(nested, ref))) {
-      return true;
-    }
-    if (isReachableThroughNestedUnion(schemas, nestedEntries, ref, propertyName, owner, visited)) {
-      return true;
-    }
-  }
-  return false;
+    const unionName = entryRef ? refToName(entryRef) : undefined;
+    return Boolean(
+      entryRef &&
+      unionName &&
+      isNestedUnion(schemas, entryRef, propertyName, owner) &&
+      mappingOf(unionName)?.[value] === ref
+    );
+  });
 }
