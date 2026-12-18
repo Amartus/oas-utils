@@ -106,7 +106,7 @@ Options:
   - `children` (legacy): injects constraints directly into mapped child schemas; a base mapped to itself gets a `<Base>OneOf` schema carrying its constraint.
 - --discriminator-const-compatibility-mode: only relevant for `children` placement; skips allOf parent schemas if another mapped schema extends them.
 
-Constraints use `const` for OpenAPI 3.1.x documents and `enum` otherwise, the same keyword `add-discriminator-const` picks in its default `auto` mode; the document's `openapi` version is not changed. Each mapped schema is constrained once, in the place the placement names.
+Constraints use `const` for OpenAPI 3.1.x documents and `enum` otherwise, the same keyword `add-discriminator-const` picks in its default `auto` mode; the document's `openapi` version is not changed. Each mapped schema is constrained once, in the place the placement names (`children` placement has known exceptions: [#12](https://github.com/Amartus/oas-utils/issues/12), [#13](https://github.com/Amartus/oas-utils/issues/13)).
 - --ignore-single-specialization: skip oneOf transformation if only one specialization is found (useful for bases with only one concrete implementation).
 - --merge-nested-oneof: merge nested oneOf schemas by inlining references to schemas that only contain oneOf.
 
