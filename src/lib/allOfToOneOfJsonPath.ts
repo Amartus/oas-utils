@@ -1,7 +1,7 @@
 import { JSONPath } from 'jsonpath-plus';
 import { AllOfToOneOfOptions } from './allOfToOneOfInterface.js';
 import { refToName, buildInheritanceGraph, getDescendants, getAncestors, getOpenApiVersion } from './oasUtils.js';
-import { addDiscriminatorConst as applyDiscriminatorConst } from './addDiscriminatorConst.js';
+import { applyDiscriminatorConst } from './addDiscriminatorConst.js';
 import { constructForOpenApiVersion, createConstConstraint, hasConstOrEnumConstraint, isCoveredByNestedUnion, type Construct } from './discriminatorConstraintUtils.js';
 
 /**

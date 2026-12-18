@@ -10,4 +10,6 @@ export * from './lib/removeDanglingRefs.js';
 export * from './lib/removeSingleComposition.js';
 export * from './lib/patternMatching.js';
 export * from './lib/inlineSchema.js';
-export * from './lib/addDiscriminatorConst.js';
+// Named, so that applyDiscriminatorConst (internal, used by allOfToOneOf) stays out of the public API
+export { addDiscriminatorConst, createConstConstraint, hasConstOrEnumConstraint } from './lib/addDiscriminatorConst.js';
+export type { AddDiscriminatorConstOptions, AddDiscriminatorConstResult, ConstMode, ConstPlacement, Construct } from './lib/addDiscriminatorConst.js';

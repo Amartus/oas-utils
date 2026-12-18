@@ -201,14 +201,24 @@ function createDiscriminatorContext(
  * 
  * @param doc - The OpenAPI document (will be modified in-place)
  * @param opts - Optional configuration
- * @param constrainedUnions - Internal (used by allOfToOneOf for the wrappers it has constrained):
- *   unions skipped like `opts.exclude`, but still relied on to admit the values they map.
  * @returns Result summary
  */
 export function addDiscriminatorConst(
   doc: any,
-  opts: AddDiscriminatorConstOptions = {},
-  constrainedUnions: string[] = []
+  opts: AddDiscriminatorConstOptions = {}
+): AddDiscriminatorConstResult {
+  return applyDiscriminatorConst(doc, opts, []);
+}
+
+/**
+ * Internal: `addDiscriminatorConst` for allOfToOneOf, not part of the public API (src/index.ts
+ * does not re-export it). `constrainedUnions` are the wrappers allOfToOneOf has constrained:
+ * skipped like `opts.exclude`, but still relied on to admit the values they map.
+ */
+export function applyDiscriminatorConst(
+  doc: unknown,
+  opts: AddDiscriminatorConstOptions,
+  constrainedUnions: string[]
 ): AddDiscriminatorConstResult {
   const result: AddDiscriminatorConstResult = {
     schemasUpdated: 0,

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { addDiscriminatorConst, createConstConstraint, hasConstOrEnumConstraint } from "../src/lib/addDiscriminatorConst.js";
+import * as publicApi from "../src/index.js";
 import {
   TestDocBuilder,
   objectSchema,
@@ -387,6 +388,25 @@ describe("addDiscriminatorConst", () => {
         expect(doc.components.schemas.Car).toEqual(before.Car);
       });
     }
+  });
+
+  describe("public API", () => {
+    it("takes only (doc, opts): extra arguments change nothing", () => {
+      const build = () => new TestDocBuilder()
+        .withOpenApi("3.1.0")
+        .withParent("Animal", "type", { cat: "Cat" })
+        .withSchema("Cat", objectSchema())
+        .build();
+      const expected = build();
+      addDiscriminatorConst(expected, {});
+
+      const doc = build();
+      (publicApi.addDiscriminatorConst as (...args: unknown[]) => unknown)(doc, {}, ["Animal"]);
+
+      expect(publicApi.addDiscriminatorConst.length).toBeLessThanOrEqual(2);
+      expect(publicApi).not.toHaveProperty("applyDiscriminatorConst");
+      expect(doc).toEqual(expected);
+    });
   });
 
   describe("main function - no changes scenarios", () => {
