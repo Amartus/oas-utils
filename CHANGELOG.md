@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.12.0] - 2026-12-21
 ### Changed
 - Node.js 22 or later is required (`engines` was `>=18`). Node.js 18 and 20 are end of life, and CI now runs on Node.js 24.
 
