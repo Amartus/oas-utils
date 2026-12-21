@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- Node.js 22 or later is required (`engines` was `>=18`). Node.js 18 and 20 are end of life, and CI now runs on Node.js 24.
+
 ## [0.11.0] - 2026-12-18
 ### Fixed
 - `allOfToOneOf` no longer emits `const` into OpenAPI 3.0.x documents ([#7](https://github.com/Amartus/oas-utils/issues/7)). Discriminator constraints now use `const` for OpenAPI 3.1.x and `enum` otherwise, the keyword `addDiscriminatorConst` picks in `auto` mode, so `allof-to-oneof` and `allof-to-oneof --no-add-discriminator-const` followed by `add-discriminator-const` use the same keyword.
