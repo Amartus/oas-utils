@@ -946,6 +946,21 @@ describe.each(implementations)("allOfToOneOf ($name implementation)", ({ name, t
     for (const mammalMapsLion of [true, false]) {
       const shape = `${openapi}, Mammal maps Lion: ${mammalMapsLion}`;
 
+      for (const aliasOnly of [false, true]) {
+        it(`keeps an alias without duplicating its nested wrapper (${shape}, alias only: ${aliasOnly})`, () => {
+          const doc = threeLevelDoc(openapi, mammalMapsLion);
+          const mapping = doc.components.schemas.Animal.discriminator.mapping;
+          mapping.kitty = ref("Cat");
+          if (aliasOnly) delete mapping.Cat;
+
+          const result = transform(doc);
+          expectEachMappedValueAdmittedOnce(result);
+          expect(result.components.schemas.AnimalPolymorphic.oneOf.map(branchRef)).toEqual([
+            ref("Animal"), ref("MammalPolymorphic"), ref("Cat"),
+          ]);
+        });
+      }
+
       for (const mergeNestedOneOf of [false, true]) {
         it(`does not list a nested wrapper another nested wrapper admits (${shape}, merge nested oneOf: ${mergeNestedOneOf})`, () => {
           const combined = transform(threeLevelDoc(openapi, mammalMapsLion), { addDiscriminatorConstToExistingOneOf: true, mergeNestedOneOf });

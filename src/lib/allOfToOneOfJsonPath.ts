@@ -602,7 +602,7 @@ function reconcileNestedWrapperBranches(
     if (!Array.isArray(wrapper?.oneOf) || !propertyName) continue;
 
     const entries = wrapper.oneOf;
-    const valuesFor = (ref: string): string[] => Object.keys(mapping).filter(value => mapping[value] === ref);
+    const valuesFor = (ref: string, source = mapping): string[] => Object.keys(source).filter(value => source[value] === ref);
     const isCovered = (value: string, ref: string, through = entries): boolean =>
       isCoveredByNestedUnion(schemas, through, value, ref, propertyName, wrapper, name => wrapperMappings.get(name));
 
@@ -611,7 +611,9 @@ function reconcileNestedWrapperBranches(
       // A nested wrapper branch stands for its base, and may be covered by another nested wrapper
       const target = baseRefs.get(entry.$ref) ?? entry.$ref;
       const others = entries.filter(other => other !== entry);
-      const values = valuesFor(target);
+      // A wrapper admits its own base values. Aliases added by the parent get separate constraints below.
+      const name = refToName(entry.$ref);
+      const values = valuesFor(target, name ? wrapperMappings.get(name) : undefined);
       return values.length === 0 || !values.every(value => isCovered(value, target, others));
     });
 
